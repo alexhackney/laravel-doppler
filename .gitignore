@@ -21,3 +21,4 @@ Thumbs.db
 phpunit.xml
 !phpunit.xml.dist
 
+/.docs/
