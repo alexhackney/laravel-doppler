@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace AlexHackney\Doppler\Commands;
 
 use AlexHackney\Doppler\Contracts\Doppler;
+use AlexHackney\Doppler\Credentials\InfisicalIdentity;
 use AlexHackney\Doppler\Credentials\TokenResolver;
+use AlexHackney\Doppler\DopplerManager;
 use AlexHackney\Doppler\Exceptions\TokenNotFound;
 use AlexHackney\Doppler\Support\ExitCode;
 use AlexHackney\Doppler\SyncOptions;
@@ -178,9 +180,82 @@ final class DoctorCommand extends Command
     }
 
     /**
+     * Report the credentials the configured driver needs, and any Infisical identity.
+     *
+     * Only the driver's own credential decides health. No driver uses an Infisical
+     * identity yet, so a problem with one is a warning.
+     *
      * @param  array<string, mixed>  $config
      */
     private function checkToken(array $config): bool
+    {
+        $needed = data_get($config, 'driver') !== 'snapshot'
+            || DopplerManager::fallbackPassphrase($config) === null;
+
+        if (! $needed) {
+            $this->components->twoColumnDetail('Token', 'not needed (snapshot with a passphrase)');
+        }
+
+        $healthy = $this->checkDopplerToken($config, $needed);
+
+        $this->checkInfisicalIdentity($config);
+
+        return $healthy;
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     */
+    private function checkInfisicalIdentity(array $config): void
+    {
+        if (! InfisicalIdentity::isConfigured($config)) {
+            return;
+        }
+
+        $this->newLine();
+
+        // Only a file the config names is inspected. The default path is never probed.
+        $file = InfisicalIdentity::configuredFile($config);
+
+        try {
+            $identity = InfisicalIdentity::resolve($config);
+        } catch (TokenNotFound $e) {
+            $this->components->warn('Infisical identity could not be resolved.');
+
+            foreach ($e->attempted as $location) {
+                $this->components->twoColumnDetail('  tried', $location);
+            }
+
+            // Unusable is not the same as harmless: a refused file is still on disk.
+            if ($file !== null && is_file($file)) {
+                $this->checkTokenFilePermissions($file);
+                $this->checkFileIsIgnored($file, 'your Infisical identity');
+            }
+
+            return;
+        }
+
+        $this->components->twoColumnDetail('Infisical identity', $identity->redacted());
+        $this->components->twoColumnDetail('  from', $identity->source);
+
+        // The file is on disk whichever source won.
+        if ($file !== null && is_file($file)) {
+            if ($identity->source !== $file) {
+                $this->components->twoColumnDetail('  file also on disk', $file);
+            }
+
+            $this->checkTokenFilePermissions($file);
+            $this->checkFileIsIgnored($file, 'your Infisical identity');
+        }
+    }
+
+    /**
+     * When the token is not needed, its absence is fine and only a token file left on
+     * disk is reported, with the same mode and ignore checks.
+     *
+     * @param  array<string, mixed>  $config
+     */
+    private function checkDopplerToken(array $config, bool $needed): bool
     {
         /** @var list<string> $files */
         $files = data_get($config, 'token.files', []);
@@ -191,6 +266,10 @@ final class DoctorCommand extends Command
         try {
             $credential = $resolver->resolve();
         } catch (TokenNotFound $e) {
+            if (! $needed) {
+                return true;
+            }
+
             $this->components->error('No token could be resolved.');
 
             foreach ($e->attempted as $location) {
@@ -198,6 +277,16 @@ final class DoctorCommand extends Command
             }
 
             return false;
+        }
+
+        if (! $needed) {
+            if (is_file($credential->source)) {
+                $this->components->twoColumnDetail('  token file on disk', $credential->source);
+                $this->checkTokenFilePermissions($credential->source);
+                $this->checkFileIsIgnored($credential->source, 'your Doppler token');
+            }
+
+            return true;
         }
 
         $this->components->twoColumnDetail('Token', $credential->redacted());

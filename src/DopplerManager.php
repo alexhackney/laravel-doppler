@@ -88,7 +88,7 @@ final class DopplerManager implements Doppler
     {
         $options ??= new SyncOptions;
         $config = $this->resolveConfig($options);
-        $credential = $this->resolveCredential($config, $options);
+        $credential = $this->credentialFor($this->driverFor($config, $options), $config, $options);
 
         return $this->filter($this->source($config, $options)->fetch($credential), $options);
     }
@@ -130,7 +130,7 @@ final class DopplerManager implements Doppler
      */
     private function gather(array $config, SyncOptions $options): array
     {
-        $credential = $this->resolveCredential($config, $options);
+        $credential = $this->credentialFor($this->driverFor($config, $options), $config, $options);
         $source = $this->source($config, $options);
 
         $secrets = $source->fetch($credential);
@@ -366,7 +366,7 @@ final class DopplerManager implements Doppler
         string $targetName,
     ): ?SyncResult {
         try {
-            $credential = $this->resolveCredential($config, $options);
+            $credential = $this->credentialFor('snapshot', $config, $options);
             $store = $this->snapshotStore($config, $options);
             $secrets = $store->read($credential);
 
@@ -552,6 +552,68 @@ final class DopplerManager implements Doppler
     }
 
     /**
+     * The driver this invocation will actually read from. Mirrors source().
+     *
+     * @param  array<string, mixed>  $config
+     */
+    private function driverFor(array $config, SyncOptions $options): string
+    {
+        return $options->fallbackOnly
+            ? 'snapshot'
+            : ($options->driver ?? $this->stringConfig($config, 'driver', 'api'));
+    }
+
+    /**
+     * The configured fallback passphrase, or null.
+     *
+     * The only reader of the setting. The store, the credential choice and the commands
+     * all ask here, so "the store has a passphrase" and "no token is needed" cannot
+     * disagree. If they did, a snapshot could be encrypted with a discarded stand-in.
+     *
+     * @param  array<string, mixed>  $config
+     */
+    public static function fallbackPassphrase(array $config): ?string
+    {
+        $fallback = $config['fallback'] ?? null;
+        $passphrase = is_array($fallback) ? ($fallback['passphrase'] ?? null) : null;
+
+        return is_string($passphrase) && $passphrase !== '' ? $passphrase : null;
+    }
+
+    /**
+     * What to hand the snapshot when no token is needed, or null when one is.
+     *
+     * A snapshot with a fallback passphrase never touches the credential, but the store
+     * and the source still take one. The stand-in is random rather than constant, so if it
+     * ever did reach key derivation nothing could be decrypted, or forged, with it.
+     *
+     * @param  array<string, mixed>  $config
+     */
+    public static function passphraseStandIn(array $config): ?Credential
+    {
+        if (self::fallbackPassphrase($config) === null) {
+            return null;
+        }
+
+        return Credential::make(
+            'no-token.'.bin2hex(random_bytes(16)),
+            'stand-in, not a token: the snapshot uses the fallback passphrase',
+        );
+    }
+
+    /**
+     * Look a Doppler token up only when the driver has a use for it.
+     *
+     * @param  array<string, mixed>  $config
+     */
+    private function credentialFor(string $driver, array $config, SyncOptions $options): Credential
+    {
+        $standIn = $driver === 'snapshot' ? self::passphraseStandIn($config) : null;
+
+        return $standIn ?? $this->resolveCredential($config, $options);
+    }
+
+    /**
      * @param  array<string, mixed>  $config
      */
     private function resolveCredential(array $config, SyncOptions $options): Credential
@@ -607,11 +669,9 @@ final class DopplerManager implements Doppler
      */
     public function snapshotStore(array $config, SyncOptions $options): SnapshotStore
     {
-        $passphrase = $this->config($config, 'fallback.passphrase');
-
         return new SnapshotStore(
             path: $options->fallbackPath ?? $this->stringConfig($config, 'fallback.path', '/etc/doppler/snapshot.enc'),
-            passphrase: is_string($passphrase) && $passphrase !== '' ? $passphrase : null,
+            passphrase: self::fallbackPassphrase($config),
         );
     }
 

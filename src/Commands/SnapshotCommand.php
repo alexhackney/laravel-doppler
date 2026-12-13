@@ -7,6 +7,7 @@ namespace AlexHackney\Doppler\Commands;
 use AlexHackney\Doppler\Contracts\Doppler;
 use AlexHackney\Doppler\Credentials\Credential;
 use AlexHackney\Doppler\Credentials\TokenResolver;
+use AlexHackney\Doppler\DopplerManager;
 use AlexHackney\Doppler\Exceptions\DopplerException;
 use AlexHackney\Doppler\Support\ExitCode;
 use AlexHackney\Doppler\SyncOptions;
@@ -51,9 +52,6 @@ final class SnapshotCommand extends Command
         try {
             $secrets = $doppler->secrets($options);
 
-            // Resolving the credential a second time is deliberate: the snapshot key
-            // derives from the token by default, so the store needs the same credential
-            // the fetch used.
             $store->write($secrets, $this->credential($config, $options));
         } catch (DopplerException $e) {
             $this->newLine();
@@ -72,10 +70,22 @@ final class SnapshotCommand extends Command
     }
 
     /**
+     * What the store needs, which is not necessarily what the fetch needed.
+     *
+     * With a fallback passphrase the key never involves a token, so none is looked up and
+     * the store gets a random stand-in. Without one the key derives from the token, so it
+     * has to be resolved again here, the same way the fetch resolved it.
+     *
      * @param  array<string, mixed>  $config
      */
     private function credential(array $config, SyncOptions $options): Credential
     {
+        $standIn = DopplerManager::passphraseStandIn($config);
+
+        if ($standIn !== null) {
+            return $standIn;
+        }
+
         /** @var list<string> $files */
         $files = data_get($config, 'token.files', []);
 
