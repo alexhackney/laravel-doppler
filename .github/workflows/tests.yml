@@ -90,7 +90,10 @@ jobs:
         run: |
           # Static-analysis only, and it requires PHP 8.4 + Pest 5, which this matrix
           # deliberately goes below. Nothing here runs PHPStan, so drop it before resolving.
-          composer remove --dev --no-interaction --no-update pestphp/pest-plugin-phpstan
+          # Pint is style-only (quality.yml runs it on 8.4). Composer blocks pint <1.32.2
+          # (GHSA-x3fj-vxgr-g763) and 1.32.2+ needs PHP ^8.3, so it cannot resolve on 8.2.
+          composer remove --dev --no-interaction --no-update \
+            pestphp/pest-plugin-phpstan laravel/pint
           composer require --no-interaction --no-update \
             "illuminate/console:${{ matrix.laravel }}" \
             "illuminate/contracts:${{ matrix.laravel }}" \
