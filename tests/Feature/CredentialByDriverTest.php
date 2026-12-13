@@ -285,6 +285,15 @@ describe('env:snapshot', function () {
 });
 
 describe('InfisicalIdentity', function () {
+    it('reveals the exact secret passed to the constructor', function (string $secret) {
+        $identity = new InfisicalIdentity(IDENTITY_ID, $secret, 'test');
+
+        expect($identity->reveal())->toBe($secret);
+    })->with([
+        'zero' => '0',
+        'surrounding spaces' => ' dummy-secret ',
+    ]);
+
     it('resolves from a 0600 file', function () {
         $this->file('identity.json', identityJson());
         chmod($this->identityFile, 0600);

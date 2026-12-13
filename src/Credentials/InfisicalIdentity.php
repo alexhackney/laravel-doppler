@@ -241,9 +241,10 @@ final class InfisicalIdentity
      */
     public function reveal(): string
     {
+        /** @var string $secret The constructor wraps a string. */
         $secret = $this->clientSecret->getValue();
 
-        return is_string($secret) ? $secret : '';
+        return $secret;
     }
 
     /**
